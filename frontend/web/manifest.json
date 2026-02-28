@@ -1,0 +1,10 @@
+{
+  "name": "TelcoMaid Web",
+  "short_name": "TelcoMaid",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#050A0E",
+  "theme_color": "#00D9FF",
+  "description": "AI-powered telecom network planning",
+  "orientation": "portrait-primary"
+}

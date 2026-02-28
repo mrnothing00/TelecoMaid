@@ -1,0 +1,29 @@
+{
+  "metadata": {
+    "currency": "MYR",
+    "region": "Malaysia",
+    "last_updated": "2026-02-24",
+    "standard_tower_height_m": 40
+  },
+  "antennas": {
+    "parabolic_dish": [
+      { "size_m": 0.6, "gain_dbi": 18, "price_rm": 4500, "description": "High-performance 0.6m dish, suitable for short hauls." },
+      { "size_m": 1.2, "gain_dbi": 24, "price_rm": 8200, "description": "Standard 1.2m dish for medium distances." },
+      { "size_m": 2.4, "gain_dbi": 30, "price_rm": 15500, "description": "Large dish for long-distance links or high-clutter areas." },
+      { "size_m": 3.0, "gain_dbi": 33, "price_rm": 22000, "description": "Ultra-high gain dish for maximum link availability." }
+    ]
+  },
+  "radio_units": {
+    "outdoor_unit_odu": { "price_rm": 12500, "frequency_range": "400MHz - 2GHz" },
+    "indoor_unit_idu": { "price_rm": 8000, "capacity": "Baseband processing unit" }
+  },
+  "infrastructure": {
+    "tower_section_10m": { "price_rm": 25000, "type": "Galvanized Steel Latticed" },
+    "lightning_protection_kit": { "price_rm": 3500 },
+    "grounding_system": { "price_rm": 1800 }
+  },
+  "cabling": {
+    "coaxial_ldf4_50a": { "price_per_m": 55, "unit": "meter" },
+    "power_cable_dc": { "price_per_m": 25, "unit": "meter" }
+  }
+}

@@ -1,0 +1,33 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Helper function to check if user is signed in
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    
+    // Helper to check if the user owns the document
+    function isOwner(userId) {
+      return request.auth.uid == userId;
+    }
+
+    // Projects Collection: Users can only access their own projects
+    match /projects/{projectId} {
+      allow create: if isSignedIn() && 
+                      request.resource.data.userId == request.auth.uid;
+      allow read, update, delete: if isSignedIn() && 
+                                     resource.data.userId == request.auth.uid;
+    }
+    
+    // Allow users to read/write their own profile data
+    match /users/{userId} {
+      allow read, write: if isOwner(userId);
+    }
+    
+    // Deny all other access
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

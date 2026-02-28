@@ -1,0 +1,16 @@
+# Secrets & API Keys (NEVER UPLOAD)
+**/.env
+**/gee-service-account.json
+
+# Backend (Python)
+backend/.venv/
+backend/venv/
+**/__pycache__/
+**/*.py[cod]
+
+# Frontend (Flutter)
+frontend/.dart_tool/
+frontend/build/
+**/.flutter-plugins
+**/.flutter-plugins-dependencies
+**/.packages

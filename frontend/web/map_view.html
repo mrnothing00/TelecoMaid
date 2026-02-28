@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link href="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.css" rel="stylesheet">
+<script src="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.js"></script>
+<style>
+  * { margin:0; padding:0; }
+  body { overflow:hidden; }
+  #map { width:100vw; height:100vh; }
+
+  /* Labels */
+  .lbl { display:flex; flex-direction:column; align-items:center; pointer-events:none; }
+  .lbl .t { font:700 11px/1.3 system-ui,sans-serif; color:#fff; padding:3px 10px;
+    border-radius:6px; white-space:nowrap; text-shadow:0 1px 3px rgba(0,0,0,0.9);
+    box-shadow:0 2px 8px rgba(0,0,0,0.5); }
+  .lbl .a { width:0; height:0; border-left:5px solid transparent;
+    border-right:5px solid transparent; }
+
+  /* Legend */
+  .legend { position:fixed; bottom:24px; left:12px; background:rgba(8,12,18,0.88);
+    border-radius:12px; padding:14px 18px; color:#fff; font:11px/1.9 system-ui,sans-serif;
+    box-shadow:0 4px 20px rgba(0,0,0,0.6); backdrop-filter:blur(12px);
+    border:1px solid rgba(255,255,255,0.08); z-index:9; }
+  .legend b { font-size:13px; display:block; margin-bottom:4px; }
+  .legend .d { display:inline-block; width:10px; height:10px; border-radius:50%;
+    margin-right:7px; vertical-align:middle; }
+  .legend .l { display:inline-block; width:20px; height:3px;
+    margin-right:7px; vertical-align:middle; border-radius:2px; }
+
+  /* Style Toggle */
+  .style-toggle {
+    position:fixed; top:12px; right:60px; z-index:10;
+    display:flex; gap:4px; background:rgba(8,12,18,0.85);
+    border-radius:10px; padding:4px; backdrop-filter:blur(10px);
+    border:1px solid rgba(255,255,255,0.1);
+    box-shadow:0 4px 16px rgba(0,0,0,0.5);
+  }
+  .style-toggle button {
+    background:transparent; color:rgba(255,255,255,0.6); border:none;
+    padding:6px 14px; border-radius:8px; cursor:pointer;
+    font:600 11px system-ui,sans-serif; transition:all 0.2s;
+  }
+  .style-toggle button.active {
+    background:rgba(0,217,255,0.25); color:#00D9FF;
+    border:1px solid rgba(0,217,255,0.4);
+  }
+  .style-toggle button:hover:not(.active) { background:rgba(255,255,255,0.08); }
+
+  /* Back to Location */
+  .btn-reset-camera {
+    position:fixed; bottom:28px; right:16px; z-index:10;
+    display:flex; align-items:center; gap:7px;
+    background:rgba(0,217,255,0.18); color:#00D9FF;
+    border:1px solid rgba(0,217,255,0.4);
+    padding:9px 16px; border-radius:10px; cursor:pointer;
+    font:600 12px system-ui,sans-serif;
+    backdrop-filter:blur(10px);
+    box-shadow:0 4px 16px rgba(0,0,0,0.45);
+    transition:all 0.25s;
+  }
+  .btn-reset-camera:hover {
+    background:rgba(0,217,255,0.32); box-shadow:0 4px 24px rgba(0,217,255,0.25);
+  }
+  .btn-reset-camera svg { width:16px; height:16px; fill:currentColor; }
+
+  /* Popups */
+  .facility-popup .mapboxgl-popup-content {
+    background:rgba(8,12,18,0.92); color:#fff;
+    font:12px/1.5 system-ui,sans-serif;
+    padding:10px 14px; border-radius:8px;
+    box-shadow:0 4px 16px rgba(0,0,0,0.6);
+    border:1px solid rgba(0,217,255,0.3);
+    max-width:260px; }
+  .facility-popup .mapboxgl-popup-content strong { color:#00D9FF; }
+  .facility-popup .mapboxgl-popup-tip { border-top-color:rgba(8,12,18,0.92); }
+  .cable-popup .mapboxgl-popup-content {
+    background:rgba(8,12,18,0.92); color:#fff;
+    font:12px/1.5 system-ui,sans-serif;
+    padding:8px 12px; border-radius:8px;
+    box-shadow:0 4px 16px rgba(0,0,0,0.6);
+    border:1px solid rgba(255,255,255,0.15);
+    max-width:280px; }
+  .cable-popup .mapboxgl-popup-content strong { color:#FFD700; }
+  .cable-popup .mapboxgl-popup-tip { border-top-color:rgba(8,12,18,0.92); }
+
+  /* Distance Badge */
+  .distance-badge {
+    position:fixed; bottom:24px; right:180px; z-index:9;
+    background:rgba(8,12,18,0.88); border-radius:12px;
+    padding:12px 18px; color:#fff; font:12px/1.6 system-ui,sans-serif;
+    box-shadow:0 4px 20px rgba(0,0,0,0.6); backdrop-filter:blur(12px);
+    border:1px solid rgba(255,255,255,0.08);
+  }
+  .distance-badge b { font-size:13px; display:block; margin-bottom:4px; }
+  .distance-badge .row { display:flex; align-items:center; gap:6px; }
+  .distance-badge .val { font-weight:600; color:#00D9FF; }
+  .distance-badge .terrain-val { font-weight:600; color:#FFD54F; }
+  .distance-badge .delta { color:rgba(255,255,255,0.5); font-size:11px; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<div class="legend">
+  <b>Site Infrastructure</b>
+  <span class="d" style="background:#1565C0"></span>Compressor Station<br>
+  <span class="d" style="background:#E65100"></span>Main Terminal<br>
+  <span class="d" style="background:#EF5350"></span>Telecom Tower (40m)<br>
+  <span class="d" style="background:#00D9FF"></span>CCR - Control Room<br>
+  <span class="d" style="background:#4CAF50"></span>FAR - Auxiliary Room<br>
+  <span class="d" style="background:#C62828"></span>Security Building<br>
+  <span class="l" style="background:#90CAF9"></span>DMR Microwave Link<br>
+  <span class="l" style="background:#FFD700"></span>Fiber Optic Cable<br>
+  <span class="l" style="background:#FF9800"></span>Coaxial Cable
+</div>
+
+<div class="distance-badge" id="distance-badge" style="display:none;">
+  <b>Link Distance</b>
+  <div class="row"><span>Geodesic:</span> <span class="val" id="geodesic-val">—</span></div>
+  <div class="row"><span>Terrain:</span> <span class="terrain-val" id="terrain-val">—</span> <span class="delta" id="terrain-delta"></span></div>
+</div>
+
+<div class="style-toggle">
+  <button id="btn-satellite" class="active" onclick="setStyle('satellite')">Satellite</button>
+  <button id="btn-standard" onclick="setStyle('standard')">3D Standard</button>
+</div>
+
+<button class="btn-reset-camera" onclick="flyHome()" title="Back to project location">
+  <svg viewBox="0 0 24 24"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 010-5 2.5 2.5 0 010 5z"/></svg>
+  Back to project location
+</button>
+
+<script>
+// ================================================================
+// URL PARAMS
+// ================================================================
+const P = Object.fromEntries(new URLSearchParams(location.search));
+const s1 = [+P.s1lng, +P.s1lat];
+const s2 = [+P.s2lng, +P.s2lat];
+const token = P.token;
+
+// Distance params (from result_screen)
+const geodesicKm = P.geodesic_km ? +P.geodesic_km : null;
+const terrainKm = P.terrain_km ? +P.terrain_km : null;
+
+if (geodesicKm) {
+  const badge = document.getElementById('distance-badge');
+  badge.style.display = '';
+  document.getElementById('geodesic-val').textContent = geodesicKm.toFixed(2) + ' km';
+  if (terrainKm) {
+    document.getElementById('terrain-val').textContent = terrainKm.toFixed(2) + ' km';
+    const delta = ((terrainKm - geodesicKm) / geodesicKm * 100);
+    if (Math.abs(delta) > 0.01) {
+      document.getElementById('terrain-delta').textContent = '(' + (delta >= 0 ? '+' : '') + delta.toFixed(1) + '%)';
+    }
+  } else {
+    document.getElementById('terrain-val').textContent = '—';
+  }
+}
+
+// Bearing from Station 1 -> Station 2
+const dLng = (s2[0]-s1[0])*Math.PI/180;
+const la1 = s1[1]*Math.PI/180, la2 = s2[1]*Math.PI/180;
+const initBearing = (Math.atan2(
+  Math.sin(dLng)*Math.cos(la2),
+  Math.cos(la1)*Math.sin(la2)-Math.sin(la1)*Math.cos(la2)*Math.cos(dLng)
+)*180/Math.PI+360)%360;
+
+// ================================================================
+// FACILITY POSITIONS
+// D ~ 0.001 deg ~ 110m offset to spread buildings around s1
+// ================================================================
+const D = 0.001;
+const twr1 = [s1[0] - D*0.8, s1[1] - D*0.1];
+const twr2 = [s2[0] + D*0.2, s2[1] + D*0.1];
+const ccr  = [s1[0] + D*0.6, s1[1] + D*0.6];
+const far  = [s1[0] + D*0.8, s1[1] - D*0.5];
+const sec  = [s1[0] - D*0.5, s1[1] + D*0.8];
+
+// COLOR SPEC:
+//   Compressor: Blue #1565C0   Main Terminal: Orange #E65100
+//   Tower:      Red  #EF5350   CCR:           Cyan   #00D9FF
+//   FAR:        Green #4CAF50  Security:      DkRed  #C62828
+const FACILITIES = [
+  { key:'compressor', coords:s1,   name:'Compressor Station',         color:'#1565C0', w:30, d:22, h:10, desc:'Houses gas compression turbines and control systems' },
+  { key:'terminal',   coords:s2,   name:'Main Terminal',              color:'#E65100', w:35, d:25, h:12, desc:'Central processing and export terminal' },
+  { key:'twr1',       coords:twr1, name:'Telecom Tower (Compressor)', color:'#EF5350', w:4,  d:4,  h:45, desc:'40m lattice tower with DMR antenna and microwave dish' },
+  { key:'twr2',       coords:twr2, name:'Telecom Tower (Main Plant)', color:'#EF5350', w:4,  d:4,  h:45, desc:'40m lattice tower with DMR antenna and microwave dish' },
+  { key:'ccr',        coords:ccr,  name:'CCR - Control Room',         color:'#00D9FF', w:20, d:15, h:8,  desc:'Central control room - data aggregation via FOC and coax' },
+  { key:'far',        coords:far,  name:'FAR - Auxiliary Room',       color:'#4CAF50', w:12, d:8,  h:5,  desc:'Auxiliary telecom and electrical equipment room' },
+  { key:'sec',        coords:sec,  name:'Security Building',          color:'#C62828', w:10, d:7,  h:4,  desc:'Perimeter security monitoring and access control' },
+];
+
+// ================================================================
+// GEOMETRY HELPER — create a polygon rectangle in meter dimensions
+// ================================================================
+function makeRect(center, widthM, depthM) {
+  const [lng, lat] = center;
+  const latPerM = 1 / 111320;
+  const lngPerM = 1 / (111320 * Math.cos(lat * Math.PI / 180));
+  const hw = widthM / 2 * lngPerM;
+  const hd = depthM / 2 * latPerM;
+  return [
+    [lng - hw, lat - hd],
+    [lng + hw, lat - hd],
+    [lng + hw, lat + hd],
+    [lng - hw, lat + hd],
+    [lng - hw, lat - hd],
+  ];
+}
+
+// Build GeoJSON features for all facilities
+const buildingFeatures = FACILITIES.map(fac => ({
+  type: 'Feature',
+  geometry: { type: 'Polygon', coordinates: [makeRect(fac.coords, fac.w, fac.d)] },
+  properties: { name: fac.name, desc: fac.desc, color: fac.color, height: fac.h, key: fac.key }
+}));
+
+// Tower antenna masts (thin cylinders on top of tower base)
+const antennaFeatures = FACILITIES.filter(f => f.key === 'twr1' || f.key === 'twr2').map(fac => ({
+  type: 'Feature',
+  geometry: { type: 'Polygon', coordinates: [makeRect(fac.coords, 1.2, 1.2)] },
+  properties: { name: fac.name + ' Antenna', color: '#BDBDBD', height: 55, base: 45 }
+}));
+
+// Tower warning lights (small red on very top)
+const lightFeatures = FACILITIES.filter(f => f.key === 'twr1' || f.key === 'twr2').map(fac => ({
+  type: 'Feature',
+  geometry: { type: 'Polygon', coordinates: [makeRect(fac.coords, 1.8, 1.8)] },
+  properties: { name: 'Warning Light', color: '#FF0000', height: 56, base: 55 }
+}));
+
+// ================================================================
+// MAP INIT
+// ================================================================
+const STYLES = {
+  satellite: 'mapbox://styles/mapbox/satellite-streets-v12',
+  standard:  'mapbox://styles/mapbox/standard',
+};
+let currentStyle = 'satellite';
+
+const INIT_CAM = {
+  center: s1,
+  zoom: 16.8,
+  pitch: 60,
+  bearing: (initBearing + 30) % 360,
+};
+
+mapboxgl.accessToken = token;
+const map = new mapboxgl.Map({
+  container: 'map',
+  style: STYLES.satellite,
+  ...INIT_CAM,
+  antialias: true,
+});
+map.addControl(new mapboxgl.NavigationControl());
+
+function flyHome() {
+  map.flyTo({ ...INIT_CAM, duration: 2000, essential: true });
+}
+
+// ================================================================
+// PERSISTENT POPUPS
+// ================================================================
+const facilityPopup = new mapboxgl.Popup({closeButton:false, closeOnClick:false, offset:[0,-20], className:'facility-popup'});
+const cablePopup = new mapboxgl.Popup({closeButton:false, closeOnClick:false, offset:15, className:'cable-popup'});
+
+// ================================================================
+// SVG ICON GENERATOR (2D low-zoom fallback)
+// ================================================================
+function makeSvgIcon(color, shape) {
+  let path;
+  if (shape === 'tower') {
+    path = `<polygon points="20,2 24,38 16,38" fill="${color}" stroke="#fff" stroke-width="1.5"/>
+            <line x1="16" y1="15" x2="24" y2="15" stroke="#fff" stroke-width="1"/>
+            <line x1="16" y1="25" x2="24" y2="25" stroke="#fff" stroke-width="1"/>
+            <circle cx="20" cy="5" r="2.5" fill="#ff0000"/>`;
+  } else if (shape === 'building') {
+    path = `<rect x="6" y="10" width="28" height="22" rx="2" fill="${color}" stroke="#fff" stroke-width="1.5"/>
+            <rect x="10" y="14" width="5" height="4" rx="0.5" fill="rgba(255,255,255,0.6)"/>
+            <rect x="18" y="14" width="5" height="4" rx="0.5" fill="rgba(255,255,255,0.6)"/>
+            <polygon points="4,10 20,2 36,10" fill="${color}" stroke="#fff" stroke-width="1"/>`;
+  } else {
+    path = `<rect x="4" y="8" width="32" height="24" rx="3" fill="${color}" stroke="#fff" stroke-width="1.5"/>
+            <rect x="8" y="12" width="8" height="6" rx="1" fill="rgba(255,255,255,0.5)"/>
+            <rect x="20" y="12" width="8" height="6" rx="1" fill="rgba(255,255,255,0.5)"/>`;
+  }
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40">${path}</svg>`
+  )}`;
+}
+
+// ================================================================
+// LAYER SETUP — called on every style.load
+// ================================================================
+let labelMarkers = [];
+let eventsAttached = false;
+
+function addCustomLayers() {
+  console.log('[TelcoMaid] addCustomLayers — style:', currentStyle);
+
+  // --- Terrain ---
+  if (!map.getSource('mapbox-dem')) {
+    map.addSource('mapbox-dem', {
+      type:'raster-dem', url:'mapbox://mapbox.mapbox-terrain-dem-v1',
+      tileSize:512, maxzoom:14
+    });
+  }
+  map.setTerrain({ source:'mapbox-dem', exaggeration:1.2 });
+
+  // --- Sky (satellite only) ---
+  if (currentStyle === 'satellite' && !map.getLayer('sky')) {
+    try {
+      map.addLayer({id:'sky', type:'sky',
+        paint:{'sky-type':'atmosphere','sky-atmosphere-sun':[0,45],'sky-atmosphere-sun-intensity':15}});
+    } catch(_) {}
+  }
+
+  // --- 3D Mapbox Buildings (satellite only) ---
+  if (currentStyle === 'satellite' && map.getSource('composite') && !map.getLayer('3d-buildings')) {
+    const layers = map.getStyle().layers;
+    const lblId = layers.find(l => l.type==='symbol' && l.layout?.['text-field'])?.id;
+    try {
+      map.addLayer({id:'3d-buildings', source:'composite', 'source-layer':'building',
+        filter:['==','extrude','true'], type:'fill-extrusion', minzoom:12,
+        paint:{'fill-extrusion-color':'#8899aa','fill-extrusion-height':['get','height'],
+          'fill-extrusion-base':['get','min_height'],'fill-extrusion-opacity':0.4}
+      }, lblId);
+    } catch(_) {}
+  }
+
+  // =============================================================
+  // 3D FACILITY BUILDINGS (native fill-extrusion — no Three.js!)
+  // =============================================================
+  if (!map.getSource('facilities')) {
+    map.addSource('facilities', {
+      type: 'geojson',
+      data: { type:'FeatureCollection', features: buildingFeatures }
+    });
+  }
+
+  // Main building bodies
+  if (!map.getLayer('facility-extrusions')) {
+    map.addLayer({
+      id: 'facility-extrusions',
+      type: 'fill-extrusion',
+      source: 'facilities',
+      minzoom: 14,
+      paint: {
+        'fill-extrusion-color': ['get', 'color'],
+        'fill-extrusion-height': ['get', 'height'],
+        'fill-extrusion-base': 0,
+        'fill-extrusion-opacity': 0.88,
+        'fill-extrusion-vertical-gradient': true,
+      }
+    });
+    console.log('[TelcoMaid] fill-extrusion layer added');
+  }
+
+  // Tower antenna masts
+  if (!map.getSource('antennas')) {
+    map.addSource('antennas', {
+      type:'geojson',
+      data:{ type:'FeatureCollection', features: antennaFeatures }
+    });
+  }
+  if (!map.getLayer('antenna-extrusions')) {
+    map.addLayer({
+      id: 'antenna-extrusions',
+      type: 'fill-extrusion',
+      source: 'antennas',
+      minzoom: 14,
+      paint: {
+        'fill-extrusion-color': ['get', 'color'],
+        'fill-extrusion-height': ['get', 'height'],
+        'fill-extrusion-base': ['get', 'base'],
+        'fill-extrusion-opacity': 0.9,
+      }
+    });
+  }
+
+  // Tower warning lights
+  if (!map.getSource('lights')) {
+    map.addSource('lights', {
+      type:'geojson',
+      data:{ type:'FeatureCollection', features: lightFeatures }
+    });
+  }
+  if (!map.getLayer('light-extrusions')) {
+    map.addLayer({
+      id: 'light-extrusions',
+      type: 'fill-extrusion',
+      source: 'lights',
+      minzoom: 14,
+      paint: {
+        'fill-extrusion-color': ['get', 'color'],
+        'fill-extrusion-height': ['get', 'height'],
+        'fill-extrusion-base': ['get', 'base'],
+        'fill-extrusion-opacity': 0.95,
+      }
+    });
+  }
+
+  // =============================================================
+  // CABLE LINES
+  // =============================================================
+
+  // FOC: Security -> CCR, FAR -> CCR (Yellow)
+  if (!map.getSource('foc')) {
+    map.addSource('foc', {type:'geojson', data:{type:'FeatureCollection', features:[
+      {type:'Feature', geometry:{type:'LineString', coordinates:[sec, ccr]},
+        properties:{cable:'Fiber Optic Cable (FOC)', from:'Security Building', to:'CCR - Control Room', spec:'Single-mode, 12-core armored fiber'}},
+      {type:'Feature', geometry:{type:'LineString', coordinates:[far, ccr]},
+        properties:{cable:'Fiber Optic Cable (FOC)', from:'FAR - Auxiliary Room', to:'CCR - Control Room', spec:'Single-mode, 12-core armored fiber'}}
+    ]}});
+  }
+  if (!map.getLayer('foc-line'))
+    map.addLayer({id:'foc-line', type:'line', source:'foc',
+      paint:{'line-color':'#FFD700','line-width':3,'line-dasharray':[4,2]}});
+
+  // Coax: CCR -> Tower 1 (Orange)
+  if (!map.getSource('coax')) {
+    map.addSource('coax', {type:'geojson',
+      data:{type:'Feature', geometry:{type:'LineString', coordinates:[ccr, twr1]},
+        properties:{cable:'Coaxial Cable (LMR-400)', from:'CCR - Control Room', to:'Telecom Tower (Compressor)', spec:'50-ohm, low-loss RF coaxial'}}});
+  }
+  if (!map.getLayer('coax-line'))
+    map.addLayer({id:'coax-line', type:'line', source:'coax',
+      paint:{'line-color':'#FF9800','line-width':3,'line-dasharray':[2,1]}});
+
+  // DMR Microwave: Tower 1 -> Tower 2 (Light Blue)
+  if (!map.getSource('dmr')) {
+    map.addSource('dmr', {type:'geojson',
+      data:{type:'Feature', geometry:{type:'LineString', coordinates:[twr1, twr2]},
+        properties:{cable:'DMR Microwave Link (Line of Sight)', from:'Telecom Tower (Compressor)', to:'Telecom Tower (Main Plant)', spec:'400 MHz UHF digital radio, parabolic antenna'}}});
+  }
+  if (!map.getLayer('dmr-glow'))
+    map.addLayer({id:'dmr-glow', type:'line', source:'dmr',
+      paint:{'line-color':'#90CAF9','line-width':14,'line-opacity':0.15,'line-blur':6}});
+  if (!map.getLayer('dmr-line'))
+    map.addLayer({id:'dmr-line', type:'line', source:'dmr',
+      paint:{'line-color':'#90CAF9','line-width':3,'line-dasharray':[3,1.5]}});
+
+  // =============================================================
+  // 2D SYMBOL ICONS (low-zoom fallback <= 16)
+  // =============================================================
+  const iconDefs = [
+    {id:'icon-station',  url: makeSvgIcon('#1565C0','station')},
+    {id:'icon-terminal', url: makeSvgIcon('#E65100','station')},
+    {id:'icon-tower',    url: makeSvgIcon('#EF5350','tower')},
+    {id:'icon-ccr',      url: makeSvgIcon('#00D9FF','building')},
+    {id:'icon-far',      url: makeSvgIcon('#4CAF50','building')},
+    {id:'icon-sec',      url: makeSvgIcon('#C62828','building')},
+  ];
+  let loaded = 0;
+  iconDefs.forEach(def => {
+    if (map.hasImage(def.id)) { loaded++; if (loaded===iconDefs.length) addSymbols(); return; }
+    const img = new Image(40,40);
+    img.onload = () => {
+      if (!map.hasImage(def.id)) map.addImage(def.id, img);
+      if (++loaded === iconDefs.length) addSymbols();
+    };
+    img.onerror = () => { if (++loaded === iconDefs.length) addSymbols(); };
+    img.src = def.url;
+  });
+
+  function addSymbols() {
+    if (!map.getSource('facility-icons')) {
+      map.addSource('facility-icons', {type:'geojson', data:{type:'FeatureCollection', features:[
+        {type:'Feature', geometry:{type:'Point', coordinates:s1},   properties:{icon:'icon-station',  name:'Compressor Station'}},
+        {type:'Feature', geometry:{type:'Point', coordinates:s2},   properties:{icon:'icon-terminal', name:'Main Terminal'}},
+        {type:'Feature', geometry:{type:'Point', coordinates:twr1}, properties:{icon:'icon-tower',    name:'Tower (Compressor)'}},
+        {type:'Feature', geometry:{type:'Point', coordinates:twr2}, properties:{icon:'icon-tower',    name:'Tower (Main Plant)'}},
+        {type:'Feature', geometry:{type:'Point', coordinates:ccr},  properties:{icon:'icon-ccr',      name:'CCR - Control Room'}},
+        {type:'Feature', geometry:{type:'Point', coordinates:far},  properties:{icon:'icon-far',      name:'FAR - Auxiliary Room'}},
+        {type:'Feature', geometry:{type:'Point', coordinates:sec},  properties:{icon:'icon-sec',      name:'Security Building'}},
+      ]}});
+    }
+    if (!map.getLayer('facility-symbols')) {
+      map.addLayer({
+        id:'facility-symbols', type:'symbol', source:'facility-icons', maxzoom:16,
+        layout:{
+          'icon-image':['get','icon'], 'icon-size':1, 'icon-allow-overlap':true,
+          'text-field':['get','name'],
+          'text-font':['DIN Pro Bold','Arial Unicode MS Bold'],
+          'text-size':11, 'text-offset':[0,1.8], 'text-anchor':'top', 'text-allow-overlap':true,
+        },
+        paint:{
+          'icon-opacity':1, 'text-color':'#ffffff',
+          'text-halo-color':'rgba(0,0,0,0.85)', 'text-halo-width':1.5,
+        }
+      });
+    }
+  }
+
+  // =============================================================
+  // EVENT LISTENERS (attached ONCE — Mapbox preserves them across setStyle)
+  // =============================================================
+  if (!eventsAttached) {
+    eventsAttached = true;
+
+    // --- Building hover (native fill-extrusion queryRenderedFeatures) ---
+    map.on('mousemove', 'facility-extrusions', e => {
+      map.getCanvas().style.cursor = 'pointer';
+      const f = e.features[0].properties;
+      facilityPopup.setLngLat(e.lngLat)
+        .setHTML(`<strong style="color:${f.color}">${f.name}</strong><br>${f.desc}`)
+        .addTo(map);
+    });
+    map.on('mouseleave', 'facility-extrusions', () => {
+      map.getCanvas().style.cursor = '';
+      facilityPopup.remove();
+    });
+
+    // --- Antenna / light hover (towers) ---
+    ['antenna-extrusions','light-extrusions'].forEach(lid => {
+      map.on('mousemove', lid, e => {
+        map.getCanvas().style.cursor = 'pointer';
+        const f = e.features[0].properties;
+        facilityPopup.setLngLat(e.lngLat)
+          .setHTML(`<strong style="color:#EF5350">${f.name}</strong><br>Tower antenna/warning light`)
+          .addTo(map);
+      });
+      map.on('mouseleave', lid, () => {
+        map.getCanvas().style.cursor = '';
+        facilityPopup.remove();
+      });
+    });
+
+    // --- Cable hover ---
+    ['foc-line','coax-line','dmr-line'].forEach(lid => {
+      map.on('mouseenter', lid, e => {
+        map.getCanvas().style.cursor = 'pointer';
+        const p = e.features[0].properties;
+        cablePopup.setLngLat(e.lngLat).setHTML(
+          `<strong>${p.cable}</strong><br>` +
+          `<span style="color:#aaa">From:</span> ${p.from}<br>` +
+          `<span style="color:#aaa">To:</span> ${p.to}<br>` +
+          `<span style="color:#aaa">Spec:</span> ${p.spec}`
+        ).addTo(map);
+      });
+      map.on('mouseleave', lid, () => {
+        map.getCanvas().style.cursor = '';
+        cablePopup.remove();
+      });
+    });
+
+    // --- LOD toggle ---
+    map.on('zoom', updateLOD);
+  }
+
+  // =============================================================
+  // HTML LABELS (all 7, anchored to exact facility LngLat)
+  // =============================================================
+  labelMarkers.forEach(({marker}) => marker.remove());
+  labelMarkers = [];
+
+  FACILITIES.forEach(fac => {
+    const el = document.createElement('div');
+    el.className = 'lbl';
+    el.innerHTML = `<div class="t" style="background:${fac.color}">${fac.name}</div>
+      <div class="a" style="border-top:5px solid ${fac.color}"></div>`;
+    const marker = new mapboxgl.Marker({element:el, anchor:'bottom'})
+      .setLngLat(fac.coords).addTo(map);
+    labelMarkers.push({marker, el});
+  });
+
+  updateLOD();
+  console.log('[TelcoMaid] All layers ready');
+}
+
+function updateLOD() {
+  const z = map.getZoom();
+  const show3D = z > 15.5;
+  labelMarkers.forEach(({el}) => { el.style.display = show3D ? '' : 'none'; });
+}
+
+// ================================================================
+// STYLE.LOAD
+// ================================================================
+map.on('style.load', addCustomLayers);
+
+// ================================================================
+// STYLE TOGGLE
+// ================================================================
+function setStyle(name) {
+  if (name === currentStyle) return;
+  currentStyle = name;
+  document.getElementById('btn-satellite').classList.toggle('active', name==='satellite');
+  document.getElementById('btn-standard').classList.toggle('active', name==='standard');
+  map.setStyle(STYLES[name]);
+}
+</script>
+</body>
+</html>

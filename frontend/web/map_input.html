@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link href="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.css" rel="stylesheet">
+<script src="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.js"></script>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { overflow:hidden; background:#050A0E; }
+  #map { width:100vw; height:100vh; }
+
+  /* Building marker labels */
+  .bldg-marker {
+    display:flex; flex-direction:column; align-items:center;
+    cursor:grab; user-select:none;
+  }
+  .bldg-marker.dragging { cursor:grabbing; }
+  .bldg-marker .label {
+    font:700 11px/1.3 system-ui, sans-serif;
+    color:#fff; padding:4px 10px; border-radius:6px;
+    white-space:nowrap; text-shadow:0 1px 3px rgba(0,0,0,0.9);
+    box-shadow:0 2px 8px rgba(0,0,0,0.5);
+    display:flex; align-items:center; gap:4px;
+  }
+  .bldg-marker .arrow {
+    width:0; height:0;
+    border-left:5px solid transparent;
+    border-right:5px solid transparent;
+  }
+
+  /* Terminal marker */
+  .terminal-marker {
+    display:flex; flex-direction:column; align-items:center;
+    pointer-events:none;
+  }
+  .terminal-marker .label {
+    font:700 11px/1.3 system-ui, sans-serif;
+    color:#fff; padding:4px 10px; border-radius:6px;
+    background:#E65100; white-space:nowrap;
+    text-shadow:0 1px 3px rgba(0,0,0,0.9);
+    box-shadow:0 2px 8px rgba(0,0,0,0.5);
+  }
+  .terminal-marker .arrow {
+    width:0; height:0;
+    border-left:5px solid transparent;
+    border-right:5px solid transparent;
+    border-top:6px solid #E65100;
+  }
+
+  /* Mode HUD */
+  #mode-hud {
+    position:fixed; top:12px; left:12px; z-index:10;
+    padding:6px 14px; border-radius:10px;
+    font:700 12px system-ui, sans-serif;
+    color:#fff; display:flex; align-items:center; gap:6px;
+    box-shadow:0 2px 12px rgba(0,0,0,0.5);
+    backdrop-filter:blur(8px);
+    transition: background 0.3s;
+  }
+
+  /* Lock badge */
+  #lock-badge {
+    position:fixed; top:12px; right:160px; z-index:10;
+    padding:5px 12px; border-radius:10px;
+    background:rgba(46,204,113,0.85);
+    font:700 11px system-ui, sans-serif;
+    color:#fff; display:none; align-items:center; gap:5px;
+    box-shadow:0 2px 10px rgba(0,0,0,0.4);
+  }
+
+  /* Style Toggle — matches output map */
+  .style-toggle {
+    position:fixed; top:12px; right:60px; z-index:10;
+    display:flex; gap:4px; background:rgba(8,12,18,0.85);
+    border-radius:10px; padding:4px; backdrop-filter:blur(10px);
+    border:1px solid rgba(255,255,255,0.1);
+    box-shadow:0 4px 16px rgba(0,0,0,0.5);
+  }
+  .style-toggle button {
+    background:transparent; color:rgba(255,255,255,0.6); border:none;
+    padding:6px 14px; border-radius:8px; cursor:pointer;
+    font:600 11px system-ui, sans-serif; transition:all 0.2s;
+  }
+  .style-toggle button.active {
+    background:rgba(0,217,255,0.25); color:#00D9FF;
+    border:1px solid rgba(0,217,255,0.4);
+  }
+  .style-toggle button:hover:not(.active) { background:rgba(255,255,255,0.08); }
+
+  /* Instruction bar */
+  #instruction {
+    position:fixed; bottom:16px; left:50%; transform:translateX(-50%);
+    z-index:10; padding:8px 20px; border-radius:12px;
+    background:rgba(8,12,18,0.88); backdrop-filter:blur(10px);
+    border:1px solid rgba(255,255,255,0.1);
+    font:600 12px system-ui, sans-serif; color:rgba(255,255,255,0.8);
+    box-shadow:0 4px 16px rgba(0,0,0,0.5);
+    display:none; white-space:nowrap;
+  }
+
+  /* Polyline info */
+  #distance-badge {
+    position:fixed; bottom:16px; right:12px; z-index:10;
+    padding:5px 12px; border-radius:10px;
+    background:rgba(0,217,255,0.85);
+    font:700 11px system-ui, sans-serif;
+    color:#fff; display:none; align-items:center; gap:5px;
+    box-shadow:0 2px 10px rgba(0,0,0,0.4);
+  }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="mode-hud"></div>
+<div id="lock-badge">&#x1f512; Sketch Locked</div>
+<div id="instruction"></div>
+<div id="distance-badge"></div>
+
+<div class="style-toggle">
+  <button id="btn-satellite" class="active" onclick="setMapStyle('satellite')">Satellite</button>
+  <button id="btn-standard" onclick="setMapStyle('standard')">3D Standard</button>
+</div>
+
+<script>
+/* ============================================================
+   MAP INPUT — Mapbox GL JS Interactive Input Map
+   postMessage bridge for Flutter <-> JS communication
+   ============================================================ */
+
+let map = null;
+let mode = 'idle'; // 'place_terminal' | 'edit_buildings' | 'idle'
+let buildings = {}; // {key: {lat, lng, bbox:{n,s,e,w}}}
+let markers = {};   // {key: mapboxgl.Marker}
+let terminalMarker = null;
+let terminalCoord = null;
+let towerCoord = null;
+let polylineAdded = false;
+let currentStyle = 'satellite';
+let initPayload = null; // stored for style reload
+
+const STYLES = {
+  satellite: 'mapbox://styles/mapbox/satellite-streets-v12',
+  standard:  'mapbox://styles/mapbox/standard',
+};
+
+const COLORS = {
+  tower:    '#EF5350',
+  CCR:      '#00D9FF',
+  FAR:      '#4CAF50',
+  Security: '#C62828',
+};
+
+const ICONS = {
+  tower:    '\u{1F4E1}',
+  CCR:      '\u{1F3E2}',
+  FAR:      '\u{1F3ED}',
+  Security: '\u{1F6E1}',
+};
+
+// ── Send message to Flutter ──
+function sendToFlutter(type, payload) {
+  window.parent.postMessage({ type, payload }, '*');
+}
+
+// ── Listen for messages from Flutter ──
+window.addEventListener('message', (event) => {
+  const msg = event.data;
+  if (!msg || !msg.type) return;
+
+  switch (msg.type) {
+    case 'init':
+      initMap(msg.payload);
+      break;
+    case 'set_mode':
+      setMode(msg.payload.mode);
+      break;
+    case 'update_terminal':
+      placeTerminalMarker(msg.payload.lat, msg.payload.lng);
+      break;
+    case 'fly_to':
+      if (map) map.flyTo({
+        center: [msg.payload.lng, msg.payload.lat],
+        zoom: msg.payload.zoom || 17,
+        duration: 1500,
+      });
+      break;
+    case 'move_marker':
+      moveMarkerTo(msg.payload.key, msg.payload.lat, msg.payload.lng);
+      break;
+  }
+});
+
+// ── Signal ready immediately ──
+sendToFlutter('ready', {});
+
+// ── Initialize Map ──
+function initMap(p) {
+  initPayload = p;
+  mapboxgl.accessToken = p.token;
+  buildings = p.buildings || {};
+  mode = p.mode || 'place_terminal';
+
+  let centerLat = p.center_lat;
+  let centerLng = p.center_lng;
+
+  map = new mapboxgl.Map({
+    container: 'map',
+    style: STYLES[currentStyle],
+    center: [centerLng, centerLat],
+    zoom: p.zoom || 17.5,
+    pitch: 60,
+    bearing: 0,
+    antialias: true,
+  });
+
+  map.addControl(new mapboxgl.NavigationControl(), 'top-right');
+
+  // Re-add layers on every style load (for style toggle)
+  map.on('style.load', () => {
+    addTerrainAndSky();
+
+    // Add sketch overlay if provided
+    if (p.sketch_image && p.sketch_bounds && p.sketch_bounds.length === 4) {
+      addSketchOverlay(p.sketch_image, p.sketch_bounds);
+    }
+
+    // Add 3D Mapbox buildings (satellite only)
+    add3DBuildings();
+
+    // Re-add polyline if it existed
+    if (polylineAdded) {
+      polylineAdded = false;
+      updatePolyline();
+    }
+  });
+
+  map.on('load', () => {
+    // Add building markers (HTML markers survive style changes)
+    addBuildingMarkers();
+
+    // Add existing terminal if provided
+    if (p.terminal && p.terminal.lat && p.terminal.lng) {
+      placeTerminalMarker(p.terminal.lat, p.terminal.lng);
+    }
+
+    // Map click handler
+    map.on('click', onMapClick);
+
+    updateHUD();
+    sendToFlutter('map_loaded', {});
+  });
+}
+
+// ── Terrain, Sky, Atmosphere ──
+function addTerrainAndSky() {
+  if (!map.getSource('mapbox-dem')) {
+    map.addSource('mapbox-dem', {
+      type: 'raster-dem',
+      url: 'mapbox://mapbox.mapbox-terrain-dem-v1',
+      tileSize: 512,
+      maxzoom: 14,
+    });
+  }
+  map.setTerrain({ source: 'mapbox-dem', exaggeration: 1.2 });
+
+  // Sky layer (satellite only)
+  if (currentStyle === 'satellite' && !map.getLayer('sky')) {
+    try {
+      map.addLayer({
+        id: 'sky',
+        type: 'sky',
+        paint: {
+          'sky-type': 'atmosphere',
+          'sky-atmosphere-sun': [0, 45],
+          'sky-atmosphere-sun-intensity': 15,
+        },
+      });
+    } catch (_) {}
+  }
+}
+
+// ── 3D Mapbox Buildings ──
+function add3DBuildings() {
+  if (currentStyle !== 'satellite') return;
+  if (!map.getSource('composite') || map.getLayer('3d-buildings')) return;
+
+  const layers = map.getStyle().layers;
+  const lblId = layers.find(l => l.type === 'symbol' && l.layout?.['text-field'])?.id;
+
+  try {
+    map.addLayer({
+      id: '3d-buildings',
+      source: 'composite',
+      'source-layer': 'building',
+      filter: ['==', 'extrude', 'true'],
+      type: 'fill-extrusion',
+      minzoom: 12,
+      paint: {
+        'fill-extrusion-color': '#8899aa',
+        'fill-extrusion-height': ['get', 'height'],
+        'fill-extrusion-base': ['get', 'min_height'],
+        'fill-extrusion-opacity': 0.4,
+      },
+    }, lblId);
+  } catch (_) {}
+}
+
+// ── Sketch Overlay (locked, non-interactive) ──
+function addSketchOverlay(dataUrl, bounds) {
+  const [swLng, swLat, neLng, neLat] = bounds;
+
+  if (map.getSource('sketch-overlay')) return;
+
+  map.addSource('sketch-overlay', {
+    type: 'image',
+    url: dataUrl,
+    coordinates: [
+      [swLng, neLat],
+      [neLng, neLat],
+      [neLng, swLat],
+      [swLng, swLat],
+    ],
+  });
+
+  map.addLayer({
+    id: 'sketch-raster',
+    type: 'raster',
+    source: 'sketch-overlay',
+    paint: {
+      'raster-opacity': 0.35,
+      'raster-fade-duration': 0,
+    },
+  });
+
+  document.getElementById('lock-badge').style.display = 'flex';
+}
+
+// ── Building Markers (draggable, free movement) ──
+function addBuildingMarkers() {
+  for (const [key, bldg] of Object.entries(buildings)) {
+    const color = COLORS[key] || '#888';
+    const icon = ICONS[key] || '\u{1F4CD}';
+
+    const el = document.createElement('div');
+    el.className = 'bldg-marker';
+    el.innerHTML = `
+      <div class="label" style="background:${color}">
+        <span>${icon}</span>
+        <span>${key}</span>
+      </div>
+      <div class="arrow" style="border-top:6px solid ${color}"></div>
+    `;
+
+    const marker = new mapboxgl.Marker({
+      element: el,
+      draggable: false, // controlled by mode
+      anchor: 'bottom',
+    })
+      .setLngLat([bldg.lng, bldg.lat])
+      .addTo(map);
+
+    // Track last valid position for snap-back on overlap
+    let lastValidLngLat = [bldg.lng, bldg.lat];
+
+    // Real-time coordinate broadcast on drag (free movement)
+    marker.on('drag', () => {
+      const { lat, lng } = marker.getLngLat();
+      bldg.lat = lat;
+      bldg.lng = lng;
+      if (key === 'tower') {
+        towerCoord = [lng, lat];
+        updatePolyline();
+      }
+      sendToFlutter('marker_dragging', { key, lat, lng });
+    });
+
+    // Validate on drag end — snap back if overlapping another building
+    marker.on('dragend', () => {
+      const { lat, lng } = marker.getLngLat();
+
+      // Check overlap with other building markers
+      const overlap = checkMarkerOverlap(key, lat, lng);
+      if (overlap) {
+        // Snap back to last valid position
+        marker.setLngLat(lastValidLngLat);
+        bldg.lat = lastValidLngLat[1];
+        bldg.lng = lastValidLngLat[0];
+        if (key === 'tower') {
+          towerCoord = [lastValidLngLat[0], lastValidLngLat[1]];
+          updatePolyline();
+        }
+        sendToFlutter('placement_rejected', {
+          lat, lng,
+          reason: 'Cannot place ' + key + ' on top of ' + overlap,
+        });
+        sendToFlutter('marker_dragged', { key, lat: lastValidLngLat[1], lng: lastValidLngLat[0] });
+        return;
+      }
+
+      lastValidLngLat = [lng, lat];
+      bldg.lat = lat;
+      bldg.lng = lng;
+      if (key === 'tower') {
+        towerCoord = [lng, lat];
+        updatePolyline();
+      }
+      sendToFlutter('marker_dragged', { key, lat, lng });
+    });
+
+    markers[key] = marker;
+    if (key === 'tower') {
+      towerCoord = [bldg.lng, bldg.lat];
+    }
+  }
+}
+
+// ── Terminal Marker (placed by click) ──
+function placeTerminalMarker(lat, lng) {
+  if (terminalMarker) terminalMarker.remove();
+
+  const el = document.createElement('div');
+  el.className = 'terminal-marker';
+  el.innerHTML = `
+    <div class="label">Terminal</div>
+    <div class="arrow"></div>
+  `;
+
+  terminalMarker = new mapboxgl.Marker({
+    element: el,
+    anchor: 'bottom',
+  })
+    .setLngLat([lng, lat])
+    .addTo(map);
+
+  terminalCoord = [lng, lat];
+  updatePolyline();
+}
+
+// ── Move Marker Programmatically (from Flutter coordinate input) ──
+function moveMarkerTo(key, lat, lng) {
+  const marker = markers[key];
+  if (!marker) return;
+
+  const bldg = buildings[key];
+  if (!bldg) return;
+
+  marker.setLngLat([lng, lat]);
+  bldg.lat = lat;
+  bldg.lng = lng;
+
+  if (key === 'tower') {
+    towerCoord = [lng, lat];
+    updatePolyline();
+  }
+}
+
+// ── Check if a building marker overlaps another building marker or terminal ──
+function checkMarkerOverlap(draggedKey, lat, lng) {
+  const MIN_SEP = 10; // meters
+
+  // Check against other building markers
+  for (const [key, bldg] of Object.entries(buildings)) {
+    if (key === draggedKey) continue;
+    const dist = haversineMeters(lat, lng, bldg.lat, bldg.lng);
+    if (dist < MIN_SEP) return key;
+  }
+
+  // Check against terminal
+  if (terminalCoord) {
+    const dist = haversineMeters(lat, lng, terminalCoord[1], terminalCoord[0]);
+    if (dist < MIN_SEP) return 'Terminal';
+  }
+
+  return null;
+}
+
+// ── Distance helper (meters between two lat/lng points) ──
+function haversineMeters(lat1, lng1, lat2, lng2) {
+  const R = 6371000;
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLng = (lng2 - lng1) * Math.PI / 180;
+  const a = Math.sin(dLat/2)**2 +
+    Math.cos(lat1*Math.PI/180) * Math.cos(lat2*Math.PI/180) * Math.sin(dLng/2)**2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+}
+
+// ── Check if a point overlaps any existing building marker or Mapbox 3D building ──
+function isOnBuilding(lat, lng, clickPoint) {
+  const MIN_SEP = 10; // meters
+
+  // Check against our placed building markers
+  for (const [key, bldg] of Object.entries(buildings)) {
+    const dist = haversineMeters(lat, lng, bldg.lat, bldg.lng);
+    if (dist < MIN_SEP) {
+      return key;
+    }
+  }
+
+  // Check against Mapbox 3D buildings at click point
+  if (clickPoint && map) {
+    const layers = ['3d-buildings', 'facility-extrusions'];
+    for (const layerId of layers) {
+      if (!map.getLayer(layerId)) continue;
+      const features = map.queryRenderedFeatures(clickPoint, { layers: [layerId] });
+      if (features && features.length > 0) {
+        return 'existing building';
+      }
+    }
+  }
+
+  return null;
+}
+
+// ── Map Click ──
+function onMapClick(e) {
+  if (mode !== 'place_terminal') return;
+
+  const lat = e.lngLat.lat;
+  const lng = e.lngLat.lng;
+
+  // Validate: don't place on top of an existing building
+  const overlap = isOnBuilding(lat, lng, e.point);
+  if (overlap) {
+    sendToFlutter('placement_rejected', {
+      lat, lng,
+      reason: 'Cannot place Terminal on top of ' + overlap,
+    });
+    return;
+  }
+
+  placeTerminalMarker(lat, lng);
+  sendToFlutter('terminal_placed', { lat, lng });
+}
+
+// ── Polyline (tower ↔ terminal) ──
+function updatePolyline() {
+  if (!towerCoord || !terminalCoord) return;
+
+  const data = {
+    type: 'Feature',
+    geometry: {
+      type: 'LineString',
+      coordinates: [towerCoord, terminalCoord],
+    },
+  };
+
+  if (polylineAdded) {
+    map.getSource('link-line').setData(data);
+  } else {
+    map.addSource('link-line', { type: 'geojson', data });
+
+    // Glow effect
+    map.addLayer({
+      id: 'link-glow',
+      type: 'line',
+      source: 'link-line',
+      paint: {
+        'line-color': '#00D9FF',
+        'line-width': 10,
+        'line-opacity': 0.15,
+        'line-blur': 8,
+      },
+    });
+
+    // Main line
+    map.addLayer({
+      id: 'link-line-layer',
+      type: 'line',
+      source: 'link-line',
+      paint: {
+        'line-color': '#00D9FF',
+        'line-width': 2.5,
+        'line-dasharray': [4, 2],
+        'line-opacity': 0.9,
+      },
+    });
+
+    polylineAdded = true;
+  }
+}
+
+// ── Mode Management ──
+function setMode(newMode) {
+  mode = newMode;
+  const isDraggable = mode === 'edit_buildings';
+
+  for (const [key, marker] of Object.entries(markers)) {
+    marker.setDraggable(isDraggable);
+    const el = marker.getElement();
+    el.style.cursor = isDraggable ? 'grab' : 'default';
+  }
+
+  updateHUD();
+}
+
+// ── Style Toggle ──
+function setMapStyle(name) {
+  if (name === currentStyle || !map) return;
+  currentStyle = name;
+  document.getElementById('btn-satellite').classList.toggle('active', name === 'satellite');
+  document.getElementById('btn-standard').classList.toggle('active', name === 'standard');
+  map.setStyle(STYLES[name]);
+}
+
+// ── HUD Updates ──
+function updateHUD() {
+  const hud = document.getElementById('mode-hud');
+  const instr = document.getElementById('instruction');
+
+  switch (mode) {
+    case 'place_terminal':
+      hud.style.background = 'rgba(0,217,255,0.85)';
+      hud.innerHTML = '\u{1F4CD} Place Terminal';
+      instr.style.display = 'block';
+      instr.textContent = 'Click on the map to place the Main Terminal';
+      break;
+    case 'edit_buildings':
+      hud.style.background = 'rgba(255,165,0,0.85)';
+      hud.innerHTML = '\u{270F}\u{FE0F} Editing Buildings';
+      instr.style.display = 'block';
+      instr.textContent = 'Drag building markers to adjust their positions';
+      break;
+    case 'idle':
+    default:
+      hud.style.background = 'rgba(46,204,113,0.85)';
+      hud.innerHTML = '\u{2705} Ready';
+      instr.style.display = 'none';
+      break;
+  }
+}
+</script>
+</body>
+</html>
